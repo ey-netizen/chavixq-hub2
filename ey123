@@ -1,0 +1,521 @@
+-- ============================================================
+-- CHAVIXQ HUB | MEGA MERGED EDITION
+-- Tüm orijinal butonlar korundu, çalışan mantıklar eklendi.
+-- ============================================================
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local TweenService = game:GetService("TweenService")
+local UserInputService = game:GetService("UserInputService")
+local Lighting = game:GetService("Lighting")
+local VirtualUser = game:GetService("VirtualUser")
+
+local Player = Players.LocalPlayer
+local Camera = workspace.CurrentCamera
+local PlayerGui = Player:WaitForChild("PlayerGui")
+
+-- ============================================================
+-- STATE (Tüm özelliklerin arka plan durumları)
+-- ============================================================
+local State = {
+    SilentAim = false, SilentAimFOV = 150, SilentAimSmooth = 0.3,
+    Triggerbot = false, FOVCircle = false,
+    ESP = false, ESPName = true, ESPDistance = true, ESPHealth = true,
+    Fullbright = false, NoFog = false, CustomFOV = false, FOVValue = 70,
+    Speed = false, SpeedValue = 60, Fly = false, FlySpeed = 50,
+    Noclip = false, InfJump = false,
+    ClickTP = false, SpinHead = false, AntiAFK = false,
+}
+
+local espObjects = {}
+local flyConn, flyBody, flyGyro, noclipConn
+local savedLighting = {}
+local savedFOV = Camera.FieldOfView
+local fovCircle = nil
+local UserThumb = Players:GetUserThumbnailAsync(Player.UserId, Enum.ThumbnailType.HeadShot, Enum.ThumbnailSize.Size150x150)
+
+-- ============================================================
+-- ÇALIŞAN MANTIKLAR (LOGIC)
+-- ============================================================
+-- ESP
+local function clearESP()
+    for _, obj in pairs(espObjects) do
+        if obj.box and obj.box.Remove then obj.box:Remove() end
+        if obj.lbl and obj.lbl.Remove then obj.lbl:Remove() end
+        if obj.hpBar and obj.hpBar.Remove then obj.hpBar:Remove() end
+        if obj.hl and obj.hl.Parent then obj.hl:Destroy() end
+    end
+    espObjects = {}
+end
+
+local function addESP(plr)
+    if plr == Player or not plr.Character then return end
+    if typeof(Drawing) == "table" and typeof(Drawing.new) == "function" then
+        local box = Drawing.new("Square")
+        box.Thickness, box.Color, box.Filled, box.Visible = 1, Color3.fromRGB(155, 80, 255), false, false
+        local lbl = Drawing.new("Text")
+        lbl.Size, lbl.Center, lbl.Outline, lbl.Color, lbl.Visible = 14, true, true, Color3.new(1,1,1), false
+        local hpBar = Drawing.new("Line")
+        hpBar.Thickness, hpBar.Color, hpBar.Visible = 2, Color3.fromRGB(0, 255, 0), false
+        espObjects[plr] = {box = box, lbl = lbl, hpBar = hpBar}
+    else
+        local hl = Instance.new("Highlight")
+        hl.FillColor, hl.OutlineColor = Color3.fromRGB(155, 80, 255), Color3.fromRGB(155, 80, 255)
+        hl.FillTransparency, hl.OutlineTransparency = 0.5, 0
+        hl.DepthMode, hl.Adornee, hl.Parent = Enum.HighlightDepthMode.AlwaysOnTop, plr.Character, plr.Character
+        espObjects[plr] = {hl = hl}
+    end
+end
+
+local function rebuildESP()
+    clearESP()
+    if not State.ESP then return end
+    for _, p in pairs(Players:GetPlayers()) do addESP(p) end
+end
+
+RunService.RenderStepped:Connect(function()
+    if State.FOVCircle and typeof(Drawing) == "table" then
+        if not fovCircle then
+            fovCircle = Drawing.new("Circle")
+            fovCircle.Thickness = 1
+            fovCircle.Color = Color3.fromRGB(155, 80, 255)
+            fovCircle.Filled = false
+        end
+        fovCircle.Radius = State.SilentAimFOV
+        fovCircle.Position = Vector2.new(Camera.ViewportSize.X/2, Camera.ViewportSize.Y/2)
+        fovCircle.Visible = true
+    elseif fovCircle then
+        fovCircle.Visible = false
+    end
+
+    if not State.ESP or typeof(Drawing) ~= "table" then return end
+    for plr, obj in pairs(espObjects) do
+        local char = plr.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        local head = char and char:FindFirstChild("Head")
+        if hrp and hum and head and hum.Health > 0 then
+            local hp, on = Camera:WorldToViewportPoint(head.Position + Vector3.new(0,0.5,0))
+            local fp = Camera:WorldToViewportPoint(hrp.Position - Vector3.new(0,3,0))
+            if on then
+                local h = math.abs(hp.Y - fp.Y)
+                local w = h * 0.55
+                obj.box.Size, obj.box.Position, obj.box.Visible = Vector2.new(w, h), Vector2.new(hp.X - w/2, hp.Y), true
+                if obj.lbl then
+                    local txt = State.ESPName and plr.Name or ""
+                    if State.ESPDistance and Player.Character and Player.Character:FindFirstChild("HumanoidRootPart") then
+                        local dist = (Player.Character.HumanoidRootPart.Position - hrp.Position).Magnitude
+                        txt = txt .. " [" .. math.floor(dist) .. "]"
+                    end
+                    obj.lbl.Text, obj.lbl.Position, obj.lbl.Visible = txt, Vector2.new(hp.X, hp.Y - 18), true
+                end
+                if obj.hpBar and State.ESPHealth then
+                    local ratio = hum.Health / hum.MaxHealth
+                    obj.hpBar.From, obj.hpBar.To = Vector2.new(hp.X - w/2 - 5, hp.Y), Vector2.new(hp.X - w/2 - 5, hp.Y + h * ratio)
+                    obj.hpBar.Color = Color3.fromRGB(math.floor(255 * (1 - ratio)), math.floor(255 * ratio), 0)
+                    obj.hpBar.Visible = true
+                end
+            else
+                obj.box.Visible = false
+                if obj.lbl then obj.lbl.Visible = false end
+                if obj.hpBar then obj.hpBar.Visible = false end
+            end
+        end
+    end
+end)
+
+-- Combat
+local function getClosestPlayer()
+    local best, bestDist = nil, math.huge
+    local myChar = Player.Character
+    if not myChar or not myChar:FindFirstChild("HumanoidRootPart") then return nil end
+    for _, p in pairs(Players:GetPlayers()) do
+        if p ~= Player and p.Character then
+            local hrp = p.Character:FindFirstChild("HumanoidRootPart")
+            local hum = p.Character:FindFirstChildOfClass("Humanoid")
+            if hrp and hum and hum.Health > 0 then
+                local sp, on = Camera:WorldToViewportPoint(hrp.Position)
+                if on then
+                    local dx, dy = sp.X - Camera.ViewportSize.X/2, sp.Y - Camera.ViewportSize.Y/2
+                    local dist = math.sqrt(dx*dx + dy*dy)
+                    if dist < State.SilentAimFOV and dist < bestDist then
+                        best, bestDist = p, dist
+                    end
+                end
+            end
+        end
+    end
+    return best
+end
+
+RunService.RenderStepped:Connect(function()
+    if not State.SilentAim then return end
+    local target = getClosestPlayer()
+    if target and target.Character then
+        local hrp = target.Character:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local current = Camera.CFrame
+            local goal = CFrame.new(current.Position, hrp.Position)
+            Camera.CFrame = current:Lerp(goal, 1 - State.SilentAimSmooth)
+        end
+    end
+end)
+
+task.spawn(function()
+    while task.wait(0.1) do
+        if State.Triggerbot then
+            local target = getClosestPlayer()
+            if target then
+                VirtualUser:CaptureController()
+                VirtualUser:ClickButton1(Vector2.new(0,0))
+            end
+        end
+    end
+end)
+
+-- Movement
+RunService.Heartbeat:Connect(function()
+    local char = Player.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    if not hum then return end
+
+    if State.Speed and hum.WalkSpeed ~= State.SpeedValue then hum.WalkSpeed = State.SpeedValue end
+    
+    if State.Fly and not flyConn then
+        local hrp = char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            flyBody = Instance.new("BodyVelocity"); flyBody.MaxForce = Vector3.new(9e9, 9e9, 9e9); flyBody.Velocity = Vector3.zero; flyBody.Parent = hrp
+            flyGyro = Instance.new("BodyGyro"); flyGyro.P = 9e4; flyGyro.MaxTorque = Vector3.new(9e9, 9e9, 9e9); flyGyro.CFrame = hrp.CFrame; flyGyro.Parent = hrp
+            flyConn = RunService.RenderStepped:Connect(function()
+                local c = Player.Character
+                local h = c and c:FindFirstChildOfClass("Humanoid")
+                if flyBody and flyGyro and h then
+                    local move = h.MoveDirection
+                    flyBody.Velocity = move.Magnitude > 0 and move * State.FlySpeed or Vector3.zero
+                    flyGyro.CFrame = Camera.CFrame
+                end
+            end)
+        end
+    elseif not State.Fly and flyConn then
+        flyConn:Disconnect() flyConn = nil
+        if flyBody then flyBody:Destroy() flyBody = nil end
+        if flyGyro then flyGyro:Destroy() flyGyro = nil end
+    end
+
+    if State.Noclip and not noclipConn then
+        noclipConn = RunService.Stepped:Connect(function()
+            local c = Player.Character
+            if c then for _, part in pairs(c:GetDescendants()) do
+                if part:IsA("BasePart") and part.CanCollide then part.CanCollide = false end
+            end end
+        end)
+    elseif not State.Noclip and noclipConn then
+        noclipConn:Disconnect() noclipConn = nil
+        local c = Player.Character
+        if c then for _, part in pairs(c:GetDescendants()) do
+            if part:IsA("BasePart") then part.CanCollide = true end
+        end end
+    end
+end)
+
+UserInputService.JumpRequest:Connect(function()
+    if State.InfJump then
+        local char = Player.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if hum then hum:ChangeState(Enum.HumanoidStateType.Jumping) end
+    end
+end)
+
+-- Teleport
+UserInputService.InputBegan:Connect(function(input, gpe)
+    if gpe then return end
+    if State.ClickTP and input.UserInputType == Enum.UserInputType.MouseButton1 then
+        local char = Player.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        if hrp then
+            local mouse = Player:GetMouse()
+            if mouse.Hit then hrp.CFrame = CFrame.new(mouse.Hit.Position + Vector3.new(0, 3, 0)) end
+        end
+    end
+end)
+
+-- Visuals / Troll / Utility
+local function applyFullbright(v)
+    if v then
+        savedLighting = {Brightness = Lighting.Brightness, Ambient = Lighting.Ambient, OutdoorAmbient = Lighting.OutdoorAmbient, ClockTime = Lighting.ClockTime}
+        Lighting.Brightness = 2; Lighting.Ambient = Color3.new(1,1,1); Lighting.OutdoorAmbient = Color3.new(1,1,1); Lighting.ClockTime = 12
+    else
+        if savedLighting.Brightness then
+            Lighting.Brightness = savedLighting.Brightness; Lighting.Ambient = savedLighting.Ambient; Lighting.OutdoorAmbient = savedLighting.OutdoorAmbient; Lighting.ClockTime = savedLighting.ClockTime
+        end
+    end
+end
+
+local function applyFOV(v)
+    if v then savedFOV = Camera.FieldOfView; Camera.FieldOfView = State.FOVValue
+    else Camera.FieldOfView = savedFOV end
+end
+
+RunService.RenderStepped:Connect(function()
+    local char = Player.Character
+    local head = char and char:FindFirstChild("Head")
+    if State.SpinHead and head then
+        head.CFrame = head.CFrame * CFrame.Angles(0, math.rad(15), 0)
+    end
+end)
+
+Player.Idled:Connect(function()
+    if State.AntiAFK then
+        VirtualUser:CaptureController()
+        VirtualUser:ClickButton2(Vector2.new())
+    end
+end)
+
+-- ============================================================
+-- ARAYÜZ (SENİN ORİJİNAL TASARIMIN)
+-- ============================================================
+local Gui = Instance.new("ScreenGui")
+Gui.Name = "ChavixQ"
+Gui.ResetOnSpawn = false
+Gui.IgnoreGuiInset = true
+Gui.Parent = (gethui and gethui()) or game:GetService("CoreGui")
+
+local Theme = {
+    Background = Color3.fromRGB(12, 13, 18),
+    Panel = Color3.fromRGB(19, 20, 28),
+    Item = Color3.fromRGB(28, 29, 40),
+    Hover = Color3.fromRGB(39, 40, 55),
+    Text = Color3.fromRGB(238, 238, 245),
+    SubText = Color3.fromRGB(145, 146, 165),
+    Purple = Color3.fromRGB(155, 80, 255),
+}
+
+local function Create(class, properties, parent)
+    local object = Instance.new(class)
+    for key, value in pairs(properties) do object[key] = value end
+    object.Parent = parent
+    return object
+end
+
+local function Corner(object, radius) Create("UICorner", {CornerRadius = UDim.new(0, radius)}, object) end
+local function Stroke(object, color, thickness) return Create("UIStroke", {Color = color, Thickness = thickness or 1, ApplyStrokeMode = Enum.ApplyStrokeMode.Border}, object) end
+local function Label(parent, text, size, color, font) return Create("TextLabel", {BackgroundTransparency = 1, Text = text, TextSize = size, TextColor3 = color or Theme.Text, Font = font or Enum.Font.Gotham, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Center, TextWrapped = false}, parent) end
+
+-- LOADING
+local Loading = Create("Frame", {Size = UDim2.fromScale(1,1), BackgroundColor3 = Theme.Background, BorderSizePixel = 0}, Gui)
+Create("TextLabel", {Size = UDim2.new(0,400,0,60), Position = UDim2.new(.5,-200,.39,0), BackgroundTransparency = 1, Text = "CHAVIXQ HUB", Font = Enum.Font.GothamBlack, TextSize = 36, TextColor3 = Theme.Text}, Loading)
+Create("TextLabel", {Size = UDim2.new(0,400,0,30), Position = UDim2.new(.5,-200,.49,0), BackgroundTransparency = 1, Text = "INITIALIZING", Font = Enum.Font.GothamMedium, TextSize = 14, TextColor3 = Theme.SubText}, Loading)
+local LoadDots = Create("TextLabel", {Size = UDim2.new(0,400,0,35), Position = UDim2.new(.5,-200,.55,0), BackgroundTransparency = 1, Text = "●   ●   ●", Font = Enum.Font.GothamBold, TextSize = 18, TextColor3 = Theme.Purple, TextXAlignment = Enum.TextXAlignment.Center}, Loading)
+
+task.spawn(function()
+    task.wait(2.5)
+    TweenService:Create(Loading, TweenInfo.new(.4), {BackgroundTransparency = 1}):Play()
+    task.wait(.4); Loading:Destroy()
+end)
+
+-- ANA PENCERE
+local Main = Create("Frame", {Size = UDim2.new(0,780,0,490), Position = UDim2.new(.5,-390,.5,-245), BackgroundColor3 = Theme.Background, BorderSizePixel = 0, ClipsDescendants = true}, Gui)
+Corner(Main,12)
+local MainStroke = Stroke(Main, Theme.Purple, 1.5)
+
+task.spawn(function()
+    while Main.Parent do
+        for hue = 0,1,.01 do MainStroke.Color = Color3.fromHSV(hue,.85,1); task.wait(.035) end
+    end
+end)
+
+-- HEADER
+local Header = Create("Frame", {Size = UDim2.new(1,0,0,55), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0}, Main)
+local HeaderTitle = Label(Header, "CHAVIXQ", 20, Theme.Text, Enum.Font.GothamBlack); HeaderTitle.Position = UDim2.new(0,18,0,0); HeaderTitle.Size = UDim2.new(0,180,1,0)
+local HeaderSub = Label(Header, "UNIVERSAL", 11, Theme.Purple, Enum.Font.GothamBold); HeaderSub.Position = UDim2.new(0,120,0,0); HeaderSub.Size = UDim2.new(0,100,1,0)
+Create("Frame", {Size = UDim2.new(1,-20,0,1), Position = UDim2.new(0,10,1,-1), BackgroundColor3 = Theme.Purple, BorderSizePixel = 0}, Header)
+
+-- PROFİL KARTI
+local ProfileCard = Create("Frame", {Size = UDim2.new(0, 150, 0, 36), Position = UDim2.new(1, -205, 0, 10), BackgroundColor3 = Theme.Item, BorderSizePixel = 0}, Header)
+Corner(ProfileCard, 8)
+local ProfileAvatar = Create("ImageLabel", {Size = UDim2.new(0, 28, 0, 28), Position = UDim2.new(0, 4, 0, 4), BackgroundColor3 = Color3.fromRGB(50,50,65), Image = UserThumb, BorderSizePixel = 0}, ProfileCard)
+Corner(ProfileAvatar, 6)
+local ProfileName = Label(ProfileCard, Player.DisplayName, 12, Theme.Text, Enum.Font.GothamBold); ProfileName.Position = UDim2.new(0, 38, 0, 4); ProfileName.Size = UDim2.new(0, 100, 0, 14); ProfileName.TextTruncate = Enum.TextTruncate.AtEnd
+local ProfileTag = Label(ProfileCard, "@"..Player.Name, 10, Theme.SubText, Enum.Font.Gotham); ProfileTag.Position = UDim2.new(0, 38, 0, 18); ProfileTag.Size = UDim2.new(0, 100, 0, 14); ProfileTag.TextTruncate = Enum.TextTruncate.AtEnd
+
+local Minimize = Create("TextButton", {Size = UDim2.new(0,36,0,32), Position = UDim2.new(1,-48,0,11), BackgroundColor3 = Theme.Item, Text = "-", TextColor3 = Theme.Text, TextSize = 22, Font = Enum.Font.GothamBold, BorderSizePixel = 0}, Header); Corner(Minimize,8)
+
+-- SÜRÜKLEME
+local Dragging, DragStart, StartPos
+Header.InputBegan:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then Dragging = true; DragStart = input.Position; StartPos = Main.Position end
+end)
+UserInputService.InputChanged:Connect(function(input)
+    if Dragging and input.UserInputType == Enum.UserInputType.MouseMovement then
+        local delta = input.Position - DragStart
+        Main.Position = UDim2.new(StartPos.X.Scale, StartPos.X.Offset + delta.X, StartPos.Y.Scale, StartPos.Y.Offset + delta.Y)
+    end
+end)
+UserInputService.InputEnded:Connect(function(input)
+    if input.UserInputType == Enum.UserInputType.MouseButton1 then Dragging = false end
+end)
+
+-- SIDEBAR
+local Sidebar = Create("Frame", {Size = UDim2.new(0,185,1,-65), Position = UDim2.new(0,10,0,60), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0}, Main)
+Corner(Sidebar,10)
+Create("UIPadding", {PaddingTop = UDim.new(0,8), PaddingLeft = UDim.new(0,6), PaddingRight = UDim.new(0,6)}, Sidebar)
+Create("UIListLayout", {Padding = UDim.new(0,5), SortOrder = Enum.SortOrder.LayoutOrder}, Sidebar)
+
+-- CONTENT
+local Content = Create("ScrollingFrame", {Size = UDim2.new(1,-205,1,-65), Position = UDim2.new(0,200,0,60), BackgroundColor3 = Theme.Panel, BorderSizePixel = 0, ScrollBarThickness = 3, ScrollBarImageColor3 = Theme.Purple, CanvasSize = UDim2.new(0,0,0,0)}, Main)
+Corner(Content,10)
+Create("UIPadding", {PaddingTop = UDim.new(0,10), PaddingLeft = UDim.new(0,10), PaddingRight = UDim.new(0,10), PaddingBottom = UDim.new(0,10)}, Content)
+Create("UIListLayout", {Padding = UDim.new(0,7), SortOrder = Enum.SortOrder.LayoutOrder}, Content)
+
+-- KATEGORİLER (TAM LİSTE)
+local Categories = {
+    ["Combat"] = {
+        "CamLock","Silent Aim","Triggerbot","Hitbox Expander",
+        "Melee Reach","Auto Parry","Projectile Magnet",
+        "Velocity Prediction","FOV Circle","Lock Tracers",
+        "Team Check","Friend Whitelist","Wall Check",
+        "Custom Crosshair"
+    },
+    ["Movement"] = {
+        "Fly","Glide","Superman","Swim Fly","Bounce",
+        "CFrame Fly","Vehicle Fly","Noclip","Speed",
+        "JumpPower","Infinite Jump","Bunny Hop",
+        "TPWalk","AutoJump","EdgeJump","Spider",
+        "NoVoid","AntiStun","AirFloat","AirSwim",
+        "Freeze Position","SpinBot"
+    },
+    ["Visuals"] = {
+        "Chams","Player Highlight","2D Box ESP",
+        "Name ESP","Distance ESP","Health ESP",
+        "Tracers","Team Color","Freecam","Map X-Ray",
+        "Custom FOV","Fullbright","NoFog",
+        "Global Shadows","Potato Graphics",
+        "FPS Boost","Rainbow Aura","Ghost Trail"
+    },
+    ["Troll"] = {
+        "TouchFling","InvisFling","LoopFling",
+        "Target Fling","Target Void","Rocket Launch",
+        "Spasm Mode","FakeLag","Carpet Mode",
+        "Zero-G Float","360 Spin","Orbit",
+        "Disco World","Strobe World","Rainbow Sky",
+        "Upside-Down Camera"
+    },
+    ["Players"] = {
+        "Spectate Target","Target Tracer","Headsit",
+        "Orbit Target","JoJo Stand","Fly Swarm",
+        "Copy User ID","Player Selector"
+    },
+    ["Teleport"] = {
+        "ClickTP","ClickTP Tool","Waypoints",
+        "Death Location Logger","Death Location TP",
+        "Coordinates TP","Spawn TP"
+    },
+    ["Utility"] = {
+        "AntiFling","AntiSit","AntiRagdoll",
+        "AntiKick","AntiTeleport","AntiAFK",
+        "AutoRejoin","ServerHop","Rejoin",
+        "Mute Audio","Instant Prompts",
+        "ChatSpy","BTools","Dex","Simple Spy"
+    },
+    ["Settings"] = {
+        "RGB UI","UI Toggle","UI Scale",
+        "Keybinds","Mobile Button","Interface Settings",
+        "About ChavixQ"
+    }
+}
+
+local function ClearContent() for _, c in ipairs(Content:GetChildren()) do if c:IsA("GuiObject") then c:Destroy() end end end
+
+local function AddFeature(name, callback)
+    local row = Create("Frame", {Size = UDim2.new(1,-5,0,42), BackgroundColor3 = Theme.Item, BorderSizePixel = 0}, Content); Corner(row,8)
+    local nameLabel = Label(row,name,14,Theme.Text,Enum.Font.GothamMedium); nameLabel.Position = UDim2.new(0,12,0,0); nameLabel.Size = UDim2.new(1,-80,1,0)
+    local toggle = Create("TextButton", {Size = UDim2.new(0,38,0,20), Position = UDim2.new(1,-50,.5,-10), BackgroundColor3 = Color3.fromRGB(50,50,65), Text = "", BorderSizePixel = 0}, row); Corner(toggle,12)
+    local circle = Create("Frame", {Size = UDim2.new(0,14,0,14), Position = UDim2.new(0,3,.5,-7), BackgroundColor3 = Color3.fromRGB(225,225,235), BorderSizePixel = 0}, toggle); Corner(circle,10)
+    
+    local state = false
+    toggle.MouseButton1Click:Connect(function()
+        state = not state
+        TweenService:Create(toggle,TweenInfo.new(.15),{BackgroundColor3 = state and Theme.Purple or Color3.fromRGB(50,50,65)}):Play()
+        TweenService:Create(circle,TweenInfo.new(.15),{Position = state and UDim2.new(1,-17,.5,-7) or UDim2.new(0,3,.5,-7)}):Play()
+        if callback then callback(state) end
+    end)
+end
+
+local function ShowCategory(category)
+    ClearContent()
+    Create("TextLabel", {Size = UDim2.new(1,-5,0,40), BackgroundTransparency = 1, Text = category:upper(), TextColor3 = Theme.Purple, TextSize = 20, Font = Enum.Font.GothamBlack, TextXAlignment = Enum.TextXAlignment.Left}, Content)
+    
+    for _, feature in ipairs(Categories[category]) do
+        local callback = nil
+        -- Combat
+        if feature == "Silent Aim" then callback = function(v) State.SilentAim = v end
+        elseif feature == "Triggerbot" then callback = function(v) State.Triggerbot = v end
+        elseif feature == "FOV Circle" then callback = function(v) State.FOVCircle = v; if not v and fovCircle then fovCircle.Visible = false end end
+        
+        -- Visuals
+        elseif feature == "2D Box ESP" then callback = function(v) State.ESP = v; rebuildESP() end
+        elseif feature == "Name ESP" then callback = function(v) State.ESPName = v end
+        elseif feature == "Distance ESP" then callback = function(v) State.ESPDistance = v end
+        elseif feature == "Health ESP" then callback = function(v) State.ESPHealth = v end
+        elseif feature == "Fullbright" then callback = function(v) State.Fullbright = v; applyFullbright(v) end
+        elseif feature == "Custom FOV" then callback = function(v) State.CustomFOV = v; applyFOV(v) end
+        
+        -- Movement
+        elseif feature == "Speed" then callback = function(v) State.Speed = v end
+        elseif feature == "Fly" then callback = function(v) State.Fly = v end
+        elseif feature == "Noclip" then callback = function(v) State.Noclip = v end
+        elseif feature == "Infinite Jump" then callback = function(v) State.InfJump = v end
+        
+        -- Teleport
+        elseif feature == "ClickTP" then callback = function(v) State.ClickTP = v end
+        
+        -- Troll
+        elseif feature == "360 Spin" then callback = function(v) State.SpinHead = v end
+        
+        -- Utility
+        elseif feature == "AntiAFK" then callback = function(v) State.AntiAFK = v end
+        
+        end
+        AddFeature(feature, callback)
+    end
+    
+    task.defer(function()
+        local layout = Content:FindFirstChildOfClass("UIListLayout")
+        if layout then Content.CanvasSize = UDim2.new(0,0,0,layout.AbsoluteContentSize.Y + 20) end
+    end)
+end
+
+-- SIDEBAR BUTONLARI
+local CategoryButtons = {}
+for category,_ in pairs(Categories) do
+    local button = Create("TextButton", {Size = UDim2.new(1,0,0,36), BackgroundColor3 = Theme.Item, Text = category, TextColor3 = Theme.Text, TextSize = 14, Font = Enum.Font.GothamBold, BorderSizePixel = 0}, Sidebar); Corner(button,7)
+    CategoryButtons[category] = button
+    button.MouseButton1Click:Connect(function()
+        for _, other in pairs(CategoryButtons) do other.BackgroundColor3 = Theme.Item end
+        button.BackgroundColor3 = Theme.Purple
+        ShowCategory(category)
+    end)
+end
+
+-- MINIMIZE
+local minimized = false
+Minimize.MouseButton1Click:Connect(function()
+    minimized = not minimized
+    Sidebar.Visible = not minimized; Content.Visible = not minimized
+    Main.Size = minimized and UDim2.new(0,780,0,55) or UDim2.new(0,780,0,490)
+end)
+
+-- FLOATING BUTTON
+local Floating = Create("TextButton", {Size = UDim2.new(0,55,0,55), Position = UDim2.new(0,18,.5,-27), BackgroundColor3 = Theme.Background, Text = "CQ", TextColor3 = Theme.Text, TextSize = 17, Font = Enum.Font.GothamBlack, BorderSizePixel = 0}, Gui); Corner(Floating,50)
+local FloatingStroke = Stroke(Floating,Theme.Purple,2)
+task.spawn(function()
+    local hue = 0
+    while Floating.Parent do hue = (hue + .005) % 1; FloatingStroke.Color = Color3.fromHSV(hue,1,1); task.wait(.025) end
+end)
+Floating.MouseButton1Click:Connect(function() Main.Visible = not Main.Visible end)
+
+-- DEFAULT
+CategoryButtons["Combat"].BackgroundColor3 = Theme.Purple
+ShowCategory("Combat")
+
+print("ChavixQ Hub Mega Merged loaded.")
